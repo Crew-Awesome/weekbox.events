@@ -969,6 +969,28 @@ function ModsScreen({
       setPending(false);
     }
   }
+  async function revealAll() {
+    if (!selected) return;
+    const hiddenCount = mods.filter(
+      (mod) => mod.visibility === "hidden",
+    ).length;
+    if (!hiddenCount) return;
+    setPending(true);
+    try {
+      await api(`/api/v1/admin/events/${selected.id}/mods/reveal-all`, {
+        method: "POST",
+        headers: { "If-Match": String(version) },
+      });
+      await load();
+      flash(
+        `${hiddenCount} mod${hiddenCount === 1 ? "" : "s"} revealed to the launcher`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not reveal all mods");
+    } finally {
+      setPending(false);
+    }
+  }
   async function reorder(mod: ModRow, direction: -1 | 1) {
     if (!selected) return;
     const index = mods.findIndex((item) => item.id === mod.id);
@@ -1017,9 +1039,30 @@ function ModsScreen({
           </Text>
         </Stack>
         {writable && (
-          <Button mt="xl" onClick={() => setEditing(null)}>
-            Add mod
-          </Button>
+          <Group mt="xl" gap="xs">
+            {mods.some((mod) => mod.visibility === "hidden") && (
+              <Button
+                variant="default"
+                disabled={pending}
+                onClick={() => {
+                  const count = mods.filter(
+                    (mod) => mod.visibility === "hidden",
+                  ).length;
+                  setConfirm({
+                    title: "Reveal all hidden mods?",
+                    message: `This will publish ${count} mod${count === 1 ? "" : "s"} immediately to the WeekBox launcher.`,
+                    confirmLabel: "Reveal all",
+                    action: () => void revealAll(),
+                  });
+                }}
+              >
+                Reveal all
+              </Button>
+            )}
+            <Button disabled={pending} onClick={() => setEditing(null)}>
+              Add mod
+            </Button>
+          </Group>
         )}
       </Group>
       {mods.length === 0 ? (
@@ -1214,7 +1257,7 @@ function ModForm({
   return (
     <form onSubmit={onSubmit} className="form-stack">
       <TextInput
-        label="Mod title"
+        label="Mod name"
         name="title"
         defaultValue={mod?.title}
         required
@@ -1224,19 +1267,23 @@ function ModForm({
         name="description"
         defaultValue={mod?.description}
         minRows={3}
+        description="A short summary shown with the mod on the event page."
       />
       <TextInput
-        label="Artwork URL"
+        label="Cover image URL"
         name="artworkUrl"
         type="url"
+        placeholder="https://"
         defaultValue={mod?.artworkUrl ?? ""}
+        description="Direct link to the mod’s cover image."
       />
       <TextInput
-        label="Mod URL (if released during event)"
+        label="Mod page URL"
         name="externalUrl"
         type="url"
+        placeholder="https://"
         defaultValue={mod?.externalUrl ?? ""}
-        description="Link to itch.io, GameJolt, GameBanana, or Funkin' Backstage."
+        description="Link to the mod’s page on itch.io, GameJolt, GameBanana, or Funkin' Backstage."
       />
       {message && <Alert color="red">{message}</Alert>}
       <Button type="submit" loading={pending}>

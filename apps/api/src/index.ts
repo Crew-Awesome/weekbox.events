@@ -251,21 +251,30 @@ async function handlePublic(
     )
       .bind(parsedId.data)
       .first<{ version: number }>();
+    const includeHiddenSlots =
+      url.searchParams.get("includeHiddenSlots") === "true";
     const rows = await env.DB.prepare(
       `SELECT id, identifier, title, description, artwork_url AS artworkUrl,
-      external_url AS externalUrl, position, revealed_at AS revealedAt FROM event_mods
-      WHERE event_id=? AND visibility='revealed' ORDER BY position`,
+      external_url AS externalUrl, position, revealed_at AS revealedAt,
+      visibility FROM event_mods WHERE event_id=?
+      ${includeHiddenSlots ? "" : "AND visibility='revealed'"} ORDER BY position`,
     )
       .bind(parsedId.data)
       .all();
-    return json(
-      { data: rows.results, meta: { version: version?.version ?? 1 } },
-      200,
-      {
-        "Cache-Control":
-          "public, max-age=0, s-maxage=15, stale-while-revalidate=15",
-      },
-    );
+    const mods = rows.results.flatMap((mod) => {
+      const { visibility, ...revealedMod } = mod;
+      if (visibility === "revealed")
+        return [
+          { ...revealedMod, ...(includeHiddenSlots ? { revealed: true } : {}) },
+        ];
+      return includeHiddenSlots
+        ? [{ position: mod.position, revealed: false }]
+        : [];
+    });
+    return json({ data: mods, meta: { version: version?.version ?? 1 } }, 200, {
+      "Cache-Control":
+        "public, max-age=0, s-maxage=15, stale-while-revalidate=15",
+    });
   }
   return null;
 }
@@ -519,6 +528,63 @@ async function handleAdmin(
         { type: "event_sync" },
       );
     }
+  }
+
+  const revealAllPath = /^\/events\/([^/]+)\/mods\/reveal-all$/.exec(path);
+  if (revealAllPath && request.method === "POST") {
+    const eventId = eventIdSchema.safeParse(revealAllPath[1]);
+    if (!eventId.success)
+      return fail(400, "invalid_event_id", "Invalid event ID");
+    const denied = await eventAccess(user, env, eventId.data);
+    if (denied) return denied;
+    const version = Number(request.headers.get("If-Match"));
+    if (!Number.isInteger(version) || version < 1)
+      return fail(
+        428,
+        "version_required",
+        "Send the current event version in If-Match",
+      );
+    const current = await env.DB.prepare(
+      "SELECT version FROM event_state_versions WHERE event_id=?",
+    )
+      .bind(eventId.data)
+      .first<{ version: number }>();
+    if (!current) return fail(404, "not_found", "Event not found");
+    if (version !== current.version)
+      return fail(
+        409,
+        "version_conflict",
+        "This event changed elsewhere. Refresh and retry.",
+      );
+    const hidden = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM event_mods WHERE event_id=? AND visibility='hidden'",
+    )
+      .bind(eventId.data)
+      .first<{ total: number }>();
+    const revealed = hidden?.total ?? 0;
+    if (!revealed)
+      return json({ data: { version: current.version, revealed: 0 } });
+    const revealedAt = now();
+    const statement = (mutationId: string) =>
+      env.DB.prepare(
+        `UPDATE event_mods SET visibility='revealed',revealed_at=?,updated_at=?
+        WHERE event_id=? AND visibility='hidden'
+        AND EXISTS (SELECT 1 FROM event_state_versions WHERE event_id=? AND last_mutation_id=?)`,
+      ).bind(revealedAt, revealedAt, eventId.data, eventId.data, mutationId);
+    const result = await mutateEvent(
+      env,
+      ctx,
+      user,
+      eventId.data,
+      version,
+      "revealed_all",
+      "mod",
+      null,
+      statement,
+      { type: "event_sync" },
+    );
+    if (result.status !== 200) return result;
+    return json({ data: { version: version + 1, revealed } });
   }
 
   const modsPath =
