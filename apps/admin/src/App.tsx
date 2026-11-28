@@ -191,6 +191,12 @@ export function App() {
   const [selected, setSelected] = useState("");
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("root") === "1")
+      window.history.replaceState(null, "", "/");
+  }, []);
+
   const loadUser = async () =>
     api<{ data: UserState }>("/api/v1/admin/me").then((r) => setUser(r.data));
   const loadEvents = async () => {

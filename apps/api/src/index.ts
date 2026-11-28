@@ -1037,6 +1037,18 @@ const worker = {
         for (const [key, value] of headers) response.headers.set(key, value);
         return response;
       }
+      if (
+        request.method === "GET" &&
+        url.pathname === "/" &&
+        url.searchParams.get("root") === "1"
+      ) {
+        const assetUrl = new URL(request.url);
+        assetUrl.pathname = "/";
+        assetUrl.search = "";
+        return env.ASSETS.fetch(new Request(assetUrl, request));
+      }
+      if (request.method === "GET" && url.pathname === "/")
+        return Response.redirect(`${url.origin}/admin/?root=1`, 302);
       if (request.method === "GET" && url.pathname === "/admin")
         return Response.redirect(`${url.origin}/admin/`, 308);
       if (
@@ -1053,7 +1065,8 @@ const worker = {
         const assetUrl = new URL(request.url);
         const assetPath = assetUrl.pathname.slice("/admin".length);
         assetUrl.pathname =
-          assetPath === "" || assetPath === "/" ? "/index.html" : assetPath;
+          assetPath === "" || assetPath === "/" ? "/" : assetPath;
+        assetUrl.search = "";
         return env.ASSETS.fetch(new Request(assetUrl, request));
       }
       return json(
